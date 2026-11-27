@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TDOA声源定位（北京时间输入版）</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif;}
+body{max-width:920px;margin:24px auto;padding:0 16px;background:#f5f7fa;}
+.card{background:#fff;padding:20px;border-radius:12px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,0.12);}
+h2{margin-top:0;color:#222;font-size:20px;}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0;}
+@media(max-width:600px){.row{grid-template-columns:1fr;}}
+input{width:100%;padding:9px 10px;border:1px solid #ccc;border-radius:6px;font-size:16px;}
+button{background:#2563eb;color:white;border:none;padding:11px 20px;border-radius:8px;font-size:16px;cursor:pointer;margin-top:8px;}
+button:hover{background:#1d4ed8;}
+.result{margin-top:14px;padding:14px;background:#ecfdf5;border-radius:8px;font-size:16px;line-height:1.6;}
+.warn{background:#fff1f1;color:#b91c1c;padding:12px;border-radius:8px;margin-top:10px;}
+</style>
+</head>
+<body>
+<div class="card">
+<h2>📍 三个测量点坐标（单位：米）</h2>
+<div class="row">
+<div>测点1 X：<input id="p1x" value="0"></div>
+<div>测点1 Y：<input id="p1y" value="0"></div>
+</div>
+<div class="row">
+<div>测点2 X：<input id="p2x" value="1000"></div>
+<div>测点2 Y：<input id="p2y" value="0"></div>
+</div>
+<div class="row">
+<div>测点3 X：<input id="p3x" value="500"></div>
+<div>测点3 Y：<input id="p3y" value="866"></div>
+</div>
+</div>
+
+<div class="card">
+<h2>⏰ 接收北京时间（格式 HH:MM:SS.fff）</h2>
+<div style="margin:10px 0;">测点1收到时间：<input id="t1str" value="00:00:00.000"></div>
+<div style="margin:10px 0;">测点2收到时间：<input id="t2str" value="00:00:00.290"></div>
+<div style="margin:10px 0;">测点3收到时间：<input id="t3str" value="00:00:00.170"></div>
+<div style="margin:10px 0;">声速 m/s：<input id="vsound" value="340"></div>
+</div>
+
+<div class="card">
+<button onclick="calcTDOA()">开始解算目标坐标</button>
+<div id="resBox" class="result" style="display:none;"></div>
+<div id="warnBox" class="warn" style="display:none;"></div>
+</div>
+
+<script>
+// 把【北京时间 HH:MM:SS.fff】转为从0点起算的总秒数
+function timeToTotalSec(timeStr){
+  const part1 = timeStr.split(':');
+  if(part1.length !== 3) return NaN;
+  const h = parseFloat(part1[0]);
+  const m = parseFloat(part1[1]);
+  const sMs = part1[2].split('.');
+  const sec = parseFloat(sMs[0]);
+  const ms = sMs.length >= 2 ? parseFloat(sMs[1])/1000 : 0;
+  return h*3600 + m*60 + sec + ms;
+}
+
+function calcTDOA(){
+  // 读取测点坐标
+  const x1 = +document.getElementById('p1x').value;
+  const y1 = +document.getElementById('p1y').value;
+  const x2 = +document.getElementById('p2x').value;
+  const y2 = +document.getElementById('p2y').value;
+  const x3 = +document.getElementById('p3x').value;
+  const y3 = +document.getElementById('p3y').value;
+  const v = +document.getElementById('vsound').value;
+
+  // 读取绝对北京时间，转成总秒数
+  const t1 = timeToTotalSec(document.getElementById('t1str').value);
+  const t2 = timeToTotalSec(document.getElementById('t2str').value);
+  const t3 = timeToTotalSec(document.getElementById('t3str').value);
+
+  const resBox = document.getElementById('resBox');
+  const warnBox = document.getElementById('warnBox');
+  resBox.style.display = 'none';
+  warnBox.style.display = 'none';
+
+  // 校验输入合法性
+  if(isNaN(t1) || isNaN(t2) || isNaN(t3)){
+    warnBox.innerText = "❌ 时间格式错误！必须是 HH:MM:SS.fff，例如 08:30:15.456";
+    warnBox.style.display = 'block';
+    return;
+  }
+
+  // 自动计算到达时间差（以测点1为基准）
+  const dt21 = t2 - t1;
+  const dt31 = t3 - t1;
+  const r21 = v * dt21;
+  const r31 = v * dt31;
+
+  // TDOA 线性方程组
+  const A1 = 2 * (x2 - x1);
+  const B1 = 2 * (y2 - y1);
+  const C1 = (x2*x2 + y2*y2 - x1*x1 - y1*y1) - r21*r21;
+
+  const A2 = 2 * (x3 - x1);
+  const B2 = 2 * (y3 - y1);
+  const C2 = (x3*x3 + y3*y3 - x1*x1 - y1*y1) - r31*r31;
+
+  const det = A1 * B2 - A2 * B1;
+  if(Math.abs(det) < 1e-9){
+    warnBox.innerText = "❌ 无解！三个测点接近共线，或者三组北京时间互相冲突，无法交汇求解";
+    warnBox.style.display = 'block';
+    return;
+  }
+
+  const x0 = (B2 * C1 - B1 * C2) / det;
+  const y0 = (A1 * C2 - A2 * C1) / det;
+
+  resBox.innerHTML = `✅ 解算成功<br>
+目标坐标 X = ${x0.toFixed(3)} m<br>
+目标坐标 Y = ${y0.toFixed(3)} m<br>
+<br>
+测点1接收时刻：${document.getElementById('t1str').value}<br>
+测点2接收时刻：${document.getElementById('t2str').value}<br>
+测点3接收时刻：${document.getElementById('t3str').value}<br>
+dt21 = ${dt21.toFixed(6)} s（测点2 − 测点1）<br>
+dt31 = ${dt31.toFixed(6)} s（测点3 − 测点1）<br>
+声速：${v} m/s`;
+  resBox.style.display = 'block';
+}
+</script>
+</body>
+</html>
